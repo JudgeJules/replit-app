@@ -4,14 +4,23 @@
 
 ---
 
-## Project Overview
+\$1
 
-* **Project name:** `Attribution Workbench`
-* **One‑sentence goal:** "Ingest Segment events → join with campaign & spend data → compute costs → expose a GUI for uploads, mappings, and enrichment runs."
-* **Agent mode:** `Default Agent` (use **General Agent** only if needed; if used, explicitly configure `.replit` run commands and verify health.)
-* **Theme (optional):** `Slate` (make theme switchable in the UI)
+## Start from a Replit Template (recommended)
 
-## Architecture (simple, Replit‑friendly)
+1. **Create App → Choose a Template**: On Home, click **Create App**, open **Choose a Template**, search for **Next.js** (or **Express.js**), set a Title, keep **Private**, then **Create App**. Templates bootstrap config but leave core logic to you. citeturn0view0
+2. **Use Assistant to edit files**: Open **Assistant** and ask for focused changes (e.g., create API routes, update endpoints). You can mention files with `@filename`. Accept or preview diffs. citeturn0view0
+3. **Manage Workflows**: From the **Run** dropdown, choose **Manage Workflows** to see/customize the dev workflow. For an Express-only backend, ask Assistant to add **nodemon** and update the workflow to auto‑restart. citeturn0view0
+4. **Add dependencies**: Either ask Assistant (it will propose code & install steps) or use the **Dependencies** tool/UI. Prefer pinned versions. citeturn0view0
+
+**Template choice for this project**
+
+* **Next.js Template (recommended):** Single runtime (UI + API routes) → simpler on Replit; ideal for admin dashboards and webhooks.
+* **Express.js Template:** Good if you want a pure API first; you can add a separate frontend later.
+
+> After the Template is created, continue with the stack, DB models, routes, and GUI defined below. If the Template already includes a workflow, keep it; `.replit` is only needed if the workflow is missing or you prefer explicit control.
+
+\$2(simple, Replit‑friendly)
 
 * **Single runtime:** **Node 20** using **Next.js 14 (App Router)** for both UI and API routes → fewer moving parts on Replit.
 * **Database:** **SQLite** in dev (file `dev.db`); can swap to Postgres later. Migrations via **Prisma**.
@@ -86,20 +95,85 @@ PORT = "3000"
       enrich/run/route.ts    # POST trigger enrichment job
       enrich/test/route.ts   # POST dry‑run enrichment on a sample event
       events/route.ts        # GET paginated events (raw or enriched)
+      stream/sse/route.ts    # GET Server‑Sent Events (initial realtime)
+      ws/route.ts            # (later) WebSocket endpoint
     (admin)/uploads/page.tsx # CSV upload GUI + mapping wizard
     (admin)/mappings/page.tsx# Define join rules & priorities
     (admin)/enrich/page.tsx  # Run jobs; view job history
+    (admin)/events/page.tsx  # Event browser
   lib/
     db.ts                    # Prisma client
     csv.ts                   # CSV parsing helpers
     match.ts                 # join/matching logic
     cost.ts                  # cost per event/CPA calculations
     validate.ts              # zod schemas
+    realtime.ts              # SSE pub/sub; later WS upgrade
+    adapters/
+      facebook.ts            # (later) FB Ads spend importer
+      google_ads.ts          # (later) Google Ads spend importer
   styles/
     globals.css
 ```
 
+/ (root)
+replit.md
+.replit
+README.md
+.env.example
+prisma/
+schema.prisma
+app/
+layout.tsx
+page.tsx                 # dashboard: ingestion health, latest events, run status
+api/
+health/route.ts        # GET { status: "ok" }
+ingest/segment/route.ts# POST Segment webhook
+uploads/csv/route.ts   # POST CSV upload (multipart)
+mappings/route.ts      # POST/PUT join rules & column mappings
+enrich/run/route.ts    # POST trigger enrichment job
+enrich/test/route.ts   # POST dry‑run enrichment on a sample event
+events/route.ts        # GET paginated events (raw or enriched)
+(admin)/uploads/page.tsx # CSV upload GUI + mapping wizard
+(admin)/mappings/page.tsx# Define join rules & priorities
+(admin)/enrich/page.tsx  # Run jobs; view job history
+lib/
+db.ts                    # Prisma client
+csv.ts                   # CSV parsing helpers
+match.ts                 # join/matching logic
+cost.ts                  # cost per event/CPA calculations
+validate.ts              # zod schemas
+styles/
+globals.css
+
+```
+
 ## Environment variables (.env.example)
+```
+
+# DB (dev)
+
+DATABASE\_URL="file:./dev.db"
+
+# For production/Postgres (later)
+
+POSTGRES\_URL=""
+
+# Segment
+
+SEGMENT\_SIGNING\_SECRET="\<optional: for webhook signature verification>"
+
+# CSV limits
+
+CSV\_MAX\_MB="25"
+
+# External APIs (later)
+
+FB\_ACCESS\_TOKEN=""
+FB\_AD\_ACCOUNT\_ID=""
+GOOGLE\_ADS\_DEVELOPER\_TOKEN=""
+GOOGLE\_ADS\_CLIENT\_ID=""
+GOOGLE\_ADS\_CLIENT\_SECRET=""
+GOOGLE\_ADS\_REFRESH\_TOKEN=""
 
 ```
 DATABASE_URL="file:./dev.db"
@@ -261,6 +335,39 @@ CSV_MAX_MB="25"
 * If `$PORT` missing, default to 3000 but still honor `$PORT` when present.
 * For huge CSVs, implement chunked parsing and stream to DB; otherwise cap size via `CSV_MAX_MB`.
 
+## Later roadmap (aligns with your Agent plan)
+
+### 1) PostgreSQL migration for production scaling
+
+* **When:** After initial SQLite prototype stabilizes.
+* **Steps:**
+
+  1. Provision a Postgres instance; put URL in `POSTGRES_URL` secret.
+  2. Update Prisma `datasource db` to point at `env("POSTGRES_URL")` and run `prisma migrate diff` → `migrate deploy`.
+  3. Ensure `Decimal` fields specify precision/scale (e.g., `@db.Decimal(12,4)`) for `SpendEntry.cost` and `EventEnriched.costPerEvent`.
+  4. Swap `DATABASE_URL` usage in Replit Secrets during deploy; keep SQLite for local dev.
+* **Acceptance:** App boots on Postgres; migrations run clean; dashboard + enrichment operate unchanged.
+
+### 2) Real‑time processing with WebSocket updates
+
+* **Initial (now):** Use **SSE** at `GET /api/stream/sse` to push ingest/enrichment progress and job status.
+* **Later:** Add `app/api/ws/route.ts` using `ws` and a small in‑process pub/sub (backed by DB `JobRun` polling). Keep SSE as a fallback.
+* **Acceptance:** Dashboard receives live updates for new events and job progress without reload.
+
+### 3) Advanced attribution models (multi‑touch, decay)
+
+* **Schema additions (later):** `AttributionModel`, `AttributionRun`, `Touchpoint`, `AttributionResult`.
+* **Logic:** Support first‑touch, last‑touch, position‑based (40/20/40), time‑decay; compute per model and persist results with `modelId`.
+* **GUI:** Model selector on `/enrich` and results overlay in `/events`.
+* **Acceptance:** For a chosen model, job produces results; UI can toggle between models per event.
+
+### 4) External API integrations (Facebook Ads, Google Ads)
+
+* **Adapters:** Implement `lib/adapters/facebook.ts` and `lib/adapters/google_ads.ts` to fetch daily spend → upsert into `SpendEntry`.
+* **Config:** Store tokens/IDs in Replit Secrets (see env vars above).
+* **Scheduling:** Add a simple `/api/import/spend?source=facebook|google` route callable from the UI; later, a cron.
+* **Acceptance:** After running an import, new spend rows appear and affect cost per event on re‑enrichment.
+
 ---
 
 ## Copy‑paste starter prompt (use in Agent chat)
@@ -268,9 +375,10 @@ CSV_MAX_MB="25"
 ```
 Use the spec in **replit.md** to build **Attribution Workbench**.
 Before coding, print a plan and the exact file tree; wait for my "Approve plan & start".
-Create .replit, lock exact dependency versions, and generate README with run/test/troubleshooting.
+Create Template‑based app (Next.js), lock exact dependency versions, and generate README with run/test/troubleshooting.
 Create Prisma schema/migrations, all API routes, and admin pages as defined. Implement zod validation and error handling.
 Add checkpoints after Scaffold, Health, DB, Ingest, Uploads, Enrichment, and UI.
 If any step fails, rollback and fix before continuing.
+Also include the Later roadmap sections as TODO stubs (files/folders/env), but only implement the SSE stream now.
 Finish with the verification checklist in replit.md.
 ```
