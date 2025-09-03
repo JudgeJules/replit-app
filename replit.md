@@ -1,63 +1,75 @@
-# replit.md — Attribution Workbench (Replit Agent build spec, single file)
+# Attribution Workbench — Linked Events MVP (Replit Agent build spec, single file)
 
-> **Purpose:** Build a full‑stack web app on **Replit** to ingest raw events from **Segment**, process/enrich them in (near) real time with campaign data (uploaded via CSV or pulled via API), compute **cost per interaction/acquisition**, and write that enrichment back onto the stored events. This file is the single source of truth for the Replit **Agent**. Save as `replit.md` at repo root.
+**Goal:** Build a full‑stack Replit app that mirrors Segment **Linked Events** style enrichment using a warehouse‑style **Data Graph**: ingest raw events (Segment or generic Track API), manage external **entities/sources** (API GET or CSV), define **linking rules** in a GUI, enrich events in (near) real time, compute cost per interaction/acquisition, and **send enriched events** to outbound APIs. Include **source/destination management**, **key management by secret refs**, **monitoring dashboards**, **SSE live logs**, and **audit logs**.
+
+> This file is the *single source of truth* for the Replit Agent. Save as **`replit.md`** at repo root.
 
 ---
 
-\$1
+## \$1 — Start from a Replit Template (recommended)
 
-## Start from a Replit Template (recommended)
-
-1. **Create App → Choose a Template**: On Home, click **Create App**, open **Choose a Template**, search for **Next.js** (or **Express.js**), set a Title, keep **Private**, then **Create App**. Templates bootstrap config but leave core logic to you. citeturn0view0
-2. **Use Assistant to edit files**: Open **Assistant** and ask for focused changes (e.g., create API routes, update endpoints). You can mention files with `@filename`. Accept or preview diffs. citeturn0view0
-3. **Manage Workflows**: From the **Run** dropdown, choose **Manage Workflows** to see/customize the dev workflow. For an Express-only backend, ask Assistant to add **nodemon** and update the workflow to auto‑restart. citeturn0view0
-4. **Add dependencies**: Either ask Assistant (it will propose code & install steps) or use the **Dependencies** tool/UI. Prefer pinned versions. citeturn0view0
+1. **Create App → Choose Template**: Pick **Next.js** (Node 20, App Router). Name it, keep **Private**, Create.
+2. **Use Assistant**: Ask for focused changes (create API routes, update endpoints). Mention files with `@filename`. Preview/accept diffs.
+3. **Manage Workflows**: Use **Run → Manage Workflows**. For a single Next runtime, keep default. (Express‑only would require nodemon; we’re using Next for UI+API.)
+4. **Dependencies**: Ask Assistant or use Dependencies UI. **Pin exact versions**; record final resolved versions under **README → Locked Versions**.
 
 **Template choice for this project**
 
-* **Next.js Template (recommended):** Single runtime (UI + API routes) → simpler on Replit; ideal for admin dashboards and webhooks.
-* **Express.js Template:** Good if you want a pure API first; you can add a separate frontend later.
+* **Next.js (recommended)**: Single runtime (UI + API) → simplest on Replit; ideal for admin dashboards, webhooks, and SSE.
 
-> After the Template is created, continue with the stack, DB models, routes, and GUI defined below. If the Template already includes a workflow, keep it; `.replit` is only needed if the workflow is missing or you prefer explicit control.
+After the template is created, implement the stack, DB models, routes, and GUI below. If the Template already includes a workflow, keep it; `.replit` is only needed if missing or if you prefer explicit control.
 
-\$2(simple, Replit‑friendly)
+---
 
-* **Single runtime:** **Node 20** using **Next.js 14 (App Router)** for both UI and API routes → fewer moving parts on Replit.
-* **Database:** **SQLite** in dev (file `dev.db`); can swap to Postgres later. Migrations via **Prisma**.
-* **Validation:** **zod** for request/response schemas.
-* **Styling/UI:** **Tailwind** + **shadcn/ui** for fast, consistent admin GUI.
-* **Ingestion path:** Segment → **Webhook destination** (or Segment Function) → `POST /api/ingest/segment`.
-* **Processing:** Sync write of raw events; **queued/enqueued enrichment** via API‑triggered job; on upload, offer immediate re‑enrichment of the affected scope.
+## \$2 — Stack (simple, Replit‑friendly)
 
-> We choose Next.js to minimize multi‑process complexity on Replit. Everything runs under one `npm run dev/start` with a single port.
+* **Runtime:** Node 20, **Next.js 14 (App Router)**
+* **DB:** SQLite (dev) via **Prisma** → easy swap to Postgres later
+* **HTTP client:** native **undici** (`globalThis.fetch`) for outbound GET/POST
+* **Validation:** **zod** for all requests/responses
+* **JSONPath/JMES:** **jsonpath‑plus** for event/entity field extraction
+* **CSV:** **csv‑parse** for robust streaming parses
+* **Styling/UI:** Tailwind + shadcn/ui for fast admin GUI
+* **Realtime:** **SSE** (Server‑Sent Events) for logs/ingest/enrich progress; WS later
 
-## Tech Stack (pin; Agent must lock exact versions in package.json)
+**Pin; Agent must lock exact versions in `package.json`**
 
 * `next@^14`, `react@^18`, `react-dom@^18`
 * `typescript@^5`, `ts-node@^10`
 * `prisma@^5`, `@prisma/client@^5`, `sqlite3@^5`
 * `zod@^3`, `date-fns@^3`
+* `jsonpath-plus@^10`, `csv-parse@^5`
 * `tailwindcss@^3`, `postcss@^8`, `autoprefixer@^10`, `@radix-ui/react-*`, `class-variance-authority`
-* (optional) `csv-parse@^5` for robust CSV parsing
-* **Rule:** No `latest`. Resolve the **exact** versions on install, write them to `package.json`, and record them in `README` under **Locked Versions**.
+
+**Ingestion paths**
+
+* Segment → Webhook destination (or Segment Function) → **POST `/api/ingest/segment`**
+* Generic Track API → **POST `/api/ingest/track`** (Segment Track‑compatible shape)
+
+**Processing model**
+
+* Sync write of **EventRaw**; enqueue enrichment job that applies **LinkRules** against configured **Entities**
+* On CSV/API import, offer **immediate re‑enrichment** for the affected entity/scope
+
+---
 
 ## Replit configuration
 
-* **Bind & Port:** Always listen on `0.0.0.0` and honor `$PORT`; fallback `3000`.
-* **Secrets:** Use **Replit Secrets** only. Provide `.env.example` (no real values).
-* **Run:** One command (dev & prod) via `.replit`.
-* **Checkpoints:** After each milestone (Scaffold → Health → DB → Ingest → Uploads → Enrichment → UI), create a **named checkpoint**. If anything breaks, **rollback** and fix, then continue.
+* **Bind & Port:** Listen on `0.0.0.0`; honor `$PORT` (fallback 3000)
+* **Secrets:** Use **Replit Secrets** only. App stores **secret *references*** (key names) in DB, not raw secret values
+* **Run:** Single command via `.replit`
+* **Checkpoints:** After each milestone (Scaffold → Health → DB → Ingest → Uploads → Entities/Sources → Linking → Enrichment → Outbound → UI), create a named checkpoint. If something breaks, rollback, fix, continue
 
-### `.replit` (required)
+**`.replit` (required)**
 
-```ini
+```
 entrypoint = "README.md"
 run = "npm run dev"
 [env]
 PORT = "3000"
 ```
 
-### NPM scripts (required)
+**NPM scripts (required)**
 
 ```json
 {
@@ -74,6 +86,8 @@ PORT = "3000"
 }
 ```
 
+---
+
 ## Required file/folder structure (scaffold exactly)
 
 ```
@@ -86,299 +100,444 @@ PORT = "3000"
     schema.prisma
   app/
     layout.tsx
-    page.tsx                 # dashboard: ingestion health, latest events, run status
+    page.tsx                      # Dashboard: health, live logs, latest events, job status
     api/
-      health/route.ts        # GET { status: "ok" }
-      ingest/segment/route.ts# POST Segment webhook
-      uploads/csv/route.ts   # POST CSV upload (multipart)
-      mappings/route.ts      # POST/PUT join rules & column mappings
-      enrich/run/route.ts    # POST trigger enrichment job
-      enrich/test/route.ts   # POST dry‑run enrichment on a sample event
-      events/route.ts        # GET paginated events (raw or enriched)
-      stream/sse/route.ts    # GET Server‑Sent Events (initial realtime)
-      ws/route.ts            # (later) WebSocket endpoint
-    (admin)/uploads/page.tsx # CSV upload GUI + mapping wizard
-    (admin)/mappings/page.tsx# Define join rules & priorities
-    (admin)/enrich/page.tsx  # Run jobs; view job history
-    (admin)/events/page.tsx  # Event browser
+      health/route.ts             # GET { status: "ok" }
+      ingest/segment/route.ts     # POST Segment webhook (batch or single)
+      ingest/track/route.ts       # POST generic Track API
+      uploads/csv/route.ts        # POST CSV upload (multipart)
+      entities/route.ts           # GET/POST Entities (list/create)
+      entities/[id]/route.ts      # GET/PUT/DELETE Entity (toggle enrichment_enabled)
+      sources/route.ts            # GET/POST Sources (list/create)
+      sources/[id]/route.ts       # GET/PUT/DELETE Source
+      sources/[id]/sync/route.ts  # POST trigger fetch (API GET) or reimport (CSV)
+      destinations/route.ts       # GET/POST Destinations (list/create)
+      destinations/[id]/route.ts  # GET/PUT/DELETE Destination
+      outbound/dispatch/route.ts  # POST send enriched events to a destination
+      links/rules/route.ts        # GET/POST/PUT LinkRule[] (define linking & selects)
+      links/test/route.ts         # POST dry‑run linking on a sample event
+      enrich/run/route.ts         # POST trigger enrichment job (scope/time/entity)
+      enrich/test/route.ts        # POST dry‑run enrichment on a sample event
+      events/route.ts             # GET paginated events (raw or enriched)
+      stream/sse/route.ts         # GET SSE (live logs, counts)
+    (admin)/uploads/page.tsx      # CSV upload GUI + mapping wizard
+    (admin)/entities/page.tsx     # CRUD Entities (name, primaryKey, schema preview)
+    (admin)/sources/page.tsx      # CRUD Sources (API/CSV), secret refs, test, sync now
+    (admin)/links/page.tsx        # Define LinkRules; drag to reorder; test panel
+    (admin)/enrich/page.tsx       # Run jobs; view JobRun history
+    (admin)/destinations/page.tsx # CRUD Destinations; test send
+    (admin)/events/page.tsx       # Event browser; raw/enriched toggle; filters
   lib/
-    db.ts                    # Prisma client
-    csv.ts                   # CSV parsing helpers
-    match.ts                 # join/matching logic
-    cost.ts                  # cost per event/CPA calculations
-    validate.ts              # zod schemas
-    realtime.ts              # SSE pub/sub; later WS upgrade
-    adapters/
-      facebook.ts            # (later) FB Ads spend importer
-      google_ads.ts          # (later) Google Ads spend importer
+    db.ts                         # Prisma client
+    csv.ts                        # CSV parsing helpers (streaming)
+    extract.ts                    # JSONPath helpers (jsonpath-plus)
+    link.ts                       # linking/matching logic (Linked Events‑style)
+    cost.ts                       # CPA/CPI calculations
+    validate.ts                   # zod schemas
+    realtime.ts                   # SSE pub/sub + log fan‑out
+    http.ts                       # generic HTTP GET/POST (undici) + templating
   styles/
     globals.css
 ```
 
-/ (root)
-replit.md
-.replit
-README.md
-.env.example
-prisma/
-schema.prisma
-app/
-layout.tsx
-page.tsx                 # dashboard: ingestion health, latest events, run status
-api/
-health/route.ts        # GET { status: "ok" }
-ingest/segment/route.ts# POST Segment webhook
-uploads/csv/route.ts   # POST CSV upload (multipart)
-mappings/route.ts      # POST/PUT join rules & column mappings
-enrich/run/route.ts    # POST trigger enrichment job
-enrich/test/route.ts   # POST dry‑run enrichment on a sample event
-events/route.ts        # GET paginated events (raw or enriched)
-(admin)/uploads/page.tsx # CSV upload GUI + mapping wizard
-(admin)/mappings/page.tsx# Define join rules & priorities
-(admin)/enrich/page.tsx  # Run jobs; view job history
-lib/
-db.ts                    # Prisma client
-csv.ts                   # CSV parsing helpers
-match.ts                 # join/matching logic
-cost.ts                  # cost per event/CPA calculations
-validate.ts              # zod schemas
-styles/
-globals.css
+> Note: Former `mappings` feature is renamed to **`links`** to reflect Linked Events. Existing attribution tables remain, and we add generic **Entity/Source** support.
+
+---
+
+## Environment variables (`.env.example`)
 
 ```
-
-## Environment variables (.env.example)
-```
-
 # DB (dev)
+DATABASE_URL="file:./dev.db"
 
-DATABASE\_URL="file:./dev.db"
-
-# For production/Postgres (later)
-
-POSTGRES\_URL=""
-
-# Segment
-
-SEGMENT\_SIGNING\_SECRET="\<optional: for webhook signature verification>"
+# Segment (optional webhook verification)
+SEGMENT_SIGNING_SECRET=""
 
 # CSV limits
-
-CSV\_MAX\_MB="25"
-
-# External APIs (later)
-
-FB\_ACCESS\_TOKEN=""
-FB\_AD\_ACCOUNT\_ID=""
-GOOGLE\_ADS\_DEVELOPER\_TOKEN=""
-GOOGLE\_ADS\_CLIENT\_ID=""
-GOOGLE\_ADS\_CLIENT\_SECRET=""
-GOOGLE\_ADS\_REFRESH\_TOKEN=""
-
-```
-DATABASE_URL="file:./dev.db"
-SEGMENT_SIGNING_SECRET="<optional: for webhook signature verification>"
 CSV_MAX_MB="25"
+
+# Generic secret refs (use Replit Secrets for actual values)
+# Example: create a secret named FB_ACCESS_TOKEN in Replit → reference its key here in Source.config
+
+# External API refs (examples)
+FB_ACCESS_TOKEN_REF="FB_ACCESS_TOKEN"        
+FB_AD_ACCOUNT_ID_REF="FB_AD_ACCOUNT_ID"
+GOOGLE_ADS_DEVELOPER_TOKEN_REF="GOOGLE_ADS_DEVELOPER_TOKEN"
+GOOGLE_ADS_REFRESH_TOKEN_REF="GOOGLE_ADS_REFRESH_TOKEN"
 ```
+
+---
 
 ## Data model (Prisma)
 
 ```prisma
 // prisma/schema.prisma
- datasource db { provider = "sqlite"; url = env("DATABASE_URL") }
- generator client { provider = "prisma-client-js" }
 
- model EventRaw {
-   id           String   @id @default(cuid())
-   receivedAt   DateTime @default(now())
-   eventName    String
-   userId       String?  // Segment userId
-   anonymousId  String?  // Segment anonymousId
-   source       String   // e.g., 'segment'
-   ts           DateTime // original event time
-   properties   Json
-   context      Json
-   enriched     EventEnriched?
-   idx          Int?     @unique // optional: ingestion order
- }
+datasource db { provider = "sqlite"; url = env("DATABASE_URL") }
+generator client { provider = "prisma-client-js" }
 
- model EventEnriched {
-   id           String   @id @default(cuid())
-   rawId        String   @unique
-   raw          EventRaw @relation(fields: [rawId], references: [id])
-   campaignId   String?
-   joinKey      String?  // key used to match (e.g., utm_campaign)
-   costPerEvent Decimal? // computed attribution cost per event
-   attributes   Json     // merged fields from campaign/spend
-   enrichedAt   DateTime @default(now())
- }
+model EventRaw {
+  id           String   @id @default(cuid())
+  receivedAt   DateTime @default(now())
+  eventName    String
+  userId       String?   // Segment userId
+  anonymousId  String?   // Segment anonymousId
+  sessionId    String?   // optional session linkage
+  source       String    // e.g., 'segment' | 'track-api'
+  ts           DateTime  // original event time
+  properties   Json
+  context      Json
+  enriched     EventEnriched?
+  @@index([eventName, ts])
+}
 
- model CampaignKey {
-   id         String   @id @default(cuid())
-   key        String   @unique // e.g., utm_campaign or custom code
-   source     String?  // meta: platform/source
-   medium     String?  // meta: medium
-   name       String?  // human label
-   metadata   Json?
-   createdAt  DateTime @default(now())
- }
+model EventEnriched {
+  id           String   @id @default(cuid())
+  rawId        String   @unique
+  raw          EventRaw @relation(fields: [rawId], references: [id])
+  joinKey      String?     // key used to match (e.g., utm_campaign, gclid)
+  entityId     String?     // linked Entity id
+  attributes   Json        // selected fields from EntityRecord.data
+  costPerEvent Decimal?    // computed attribution cost per event
+  enrichedAt   DateTime @default(now())
+}
 
- model SpendEntry {
-   id         String   @id @default(cuid())
-   campaignId String
-   date       DateTime
-   cost       Decimal   // total spend for the day/campaign
-   clicks     Int?
-   impressions Int?
-   metadata   Json?
-   @@index([campaignId, date])
- }
+// Generic Linked Events data graph (minimal, warehouse-like)
+model Entity {               // a logical dataset we can enrich from
+  id                 String  @id @default(cuid())
+  name               String  @unique
+  primaryKey         String  // pk inside EntityRecord.data
+  enrichmentEnabled  Boolean @default(true)
+  schemaJson         Json?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  records            EntityRecord[]
+  sources            Source[]
+}
 
- model JoinRule {
-   id         String   @id @default(cuid())
-   priority   Int      // lower = evaluated earlier
-   fieldPath  String   // JSONPath-like, e.g., $.properties.utm_campaign
-   matchType  String   // 'exact' | 'regex'
-   target     String   // 'CampaignKey.key'
-   enabled    Boolean  @default(true)
-   createdAt  DateTime @default(now())
- }
+model EntityRecord {         // cached rows (API/CSV → cached for fast enrich)
+  id        String   @id @default(cuid())
+  entityId  String
+  entity    Entity   @relation(fields: [entityId], references: [id])
+  pk        String
+  data      Json
+  updatedAt DateTime @default(now())
+  @@index([entityId, pk])
+}
 
- model JobRun {
-   id         String   @id @default(cuid())
-   kind       String   // 'enrich' | 'recompute-costs'
-   params     Json
-   status     String   // 'queued' | 'running' | 'done' | 'error'
-   startedAt  DateTime? 
-   finishedAt DateTime?
-   message    String?
-   createdAt  DateTime @default(now())
- }
+model Source {               // API (GET) or CSV that populates an Entity
+  id             String   @id @default(cuid())
+  name           String
+  kind           String   // 'api' | 'csv'
+  entityId       String
+  entity         Entity   @relation(fields: [entityId], references: [id])
+  enabled        Boolean  @default(true)
+  // config holds: baseUrl, path, method, headersTemplate, queryTemplate,
+  // auth: { type: 'header'|'query'|'none', secretRef: 'FB_ACCESS_TOKEN', key: 'Authorization', prefix: 'Bearer ' }
+  config         Json
+  lastSyncAt     DateTime?
+  lastSyncStatus String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model LinkRule {             // how to link an event to an Entity row
+  id         String   @id @default(cuid())
+  priority   Int      // lower first
+  enabled    Boolean  @default(true)
+  // event extraction
+  eventPath  String   // JSONPath (e.g., $.properties.utm_campaign)
+  // entity lookup
+  entityId   String
+  entity     Entity   @relation(fields: [entityId], references: [id])
+  entityField String  // key in EntityRecord.data (e.g., 'campaign_code')
+  matchType  String   // 'exact' | 'regex'
+  // selection/mapping
+  namespace  String?  // e.g., 'enrichment.campaign'
+  selections Json?    // { fromEntityField: 'dest.event.properties.x', ... }
+  createdAt  DateTime @default(now())
+}
+
+model Destination {          // where to send enriched events
+  id         String   @id @default(cuid())
+  name       String
+  url        String
+  method     String   @default("POST")
+  headers    Json?
+  authRef    String?  // secret ref name in Replit
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Delivery {             // outbound delivery attempts
+  id            String   @id @default(cuid())
+  destinationId String
+  destination   Destination @relation(fields: [destinationId], references: [id])
+  rawId         String
+  payload       Json
+  status        String    // 'queued' | 'sent' | 'error'
+  responseCode  Int?
+  responseBody  String?
+  createdAt     DateTime @default(now())
+  sentAt        DateTime?
+}
+
+// Attribution (kept from original spec)
+model SpendEntry {
+  id          String   @id @default(cuid())
+  campaignId  String
+  date        DateTime
+  cost        Decimal
+  clicks      Int?
+  impressions Int?
+  metadata    Json?
+  @@index([campaignId, date])
+}
+
+model JobRun {
+  id         String   @id @default(cuid())
+  kind       String   // 'enrich' | 'sync-entity' | 'recompute-costs'
+  params     Json
+  status     String   // 'queued' | 'running' | 'done' | 'error'
+  startedAt  DateTime?
+  finishedAt DateTime?
+  message    String?
+  createdAt  DateTime @default(now())
+}
+
+model LogEntry {             // central structured logs for UI & SSE
+  id        String   @id @default(cuid())
+  level     String   // 'info' | 'warn' | 'error'
+  source    String   // 'ingest' | 'sync' | 'link' | 'enrich' | 'outbound'
+  message   String
+  meta      Json?
+  createdAt DateTime @default(now())
+  @@index([createdAt])
+}
 ```
+
+---
 
 ## API contracts (zod‑described)
 
-* **GET `/api/health` →** `{ status: "ok" }`
+### Health
+
+* **GET `/api/health`** → `{ status: "ok" }`
+
+### Ingest
+
 * **POST `/api/ingest/segment`**
 
-  * Accepts **Segment** webhook payload (Batch or Single). Validate essential fields.
-  * If `SEGMENT_SIGNING_SECRET` is set, verify signature header.
-  * Store into `EventRaw` and return `{ accepted: <n> }`.
+  * Accepts Segment webhook payload (Batch or Single). Optionally verify signature using `SEGMENT_SIGNING_SECRET`
+  * Store into **EventRaw**; return `{ accepted: <n> }`
+* **POST `/api/ingest/track`**
+
+  * Accepts Segment Track‑compatible single event `{ event, userId?, anonymousId?, properties?, context?, timestamp? }`
+  * Store into **EventRaw**; return the created id
+
+### CSV Uploads
+
 * **POST `/api/uploads/csv`** (multipart)
 
-  * Body: file + `type` (`campaign_keys` | `spend_entries`) + optional mapping hints
-  * Response: preview (first N rows), inferred columns, next actions: **Confirm import**.
-* **POST `/api/mappings`**
+  * Body: `file`, `entityName`, `primaryKey`, optional `mappingHints`
+  * Response: preview (first N rows), inferred columns, *Confirm import* token
 
-  * Define/overwrite **JoinRule\[]** and column mappings for CSV types.
-* **POST `/api/enrich/run`**
+### Entities (Linked datasets)
 
-  * Body: scope `{ since?: ISO, until?: ISO, reprocess?: boolean }`
-  * Action: enqueue **JobRun** to enrich all matching `EventRaw` → `EventEnriched` using active rules & current cost table.
-* **POST `/api/enrich/test`**
+* **GET `/api/entities`** → list Entities
+* **POST `/api/entities`** → create `{ name, primaryKey, schemaJson? }`
+* **GET/PUT/DELETE `/api/entities/[id]`** → toggle `enrichmentEnabled`, update schema, or delete (with guard)
 
-  * Body: `{ sampleEvent: EventRaw, rules?: JoinRule[] }`
-  * Response: `{ matchedCampaignId?, joinKey?, attributes, costPerEvent? }`
+### Sources (populate Entities)
+
+* **GET `/api/sources`** → list Sources with status
+* **POST `/api/sources`** → create
+
+  ```json
+  {
+    "name": "Facebook Spend API",
+    "kind": "api",
+    "entityId": "...",
+    "config": {
+      "baseUrl": "https://graph.facebook.com/v18.0",
+      "path": "/act_${FB_AD_ACCOUNT_ID}/insights",
+      "method": "GET",
+      "auth": { "type": "query", "secretRef": "FB_ACCESS_TOKEN", "key": "access_token" },
+      "queryTemplate": { "level": "adset", "time_range.since": "{{since}}", "time_range.until": "{{until}}" },
+      "paging": { "cursorKey": "after" }
+    }
+  }
+  ```
+* **GET/PUT/DELETE `/api/sources/[id]`** → update config or delete
+* **POST `/api/sources/[id]/sync`** → trigger fetch/import into **EntityRecord** (API GET or CSV re‑import)
+
+### Link Rules (Linked Events semantics)
+
+* **GET `/api/links/rules`** → list rules sorted by priority
+* **POST `/api/links/rules`** → create many (overwrite mode)
+
+  ```json
+  {
+    "rules": [
+      {
+        "priority": 1,
+        "eventPath": "$.properties.utm_campaign",
+        "entityId": "<campaigns-entity>",
+        "entityField": "campaign_code",
+        "matchType": "exact",
+        "namespace": "enrichment.campaign",
+        "selections": {
+          "name": "properties.campaign_name",
+          "source": "properties.campaign_source"
+        }
+      }
+    ]
+  }
+  ```
+* **POST `/api/links/test`** → `{ sampleEvent, rules? }` → link preview `{ matched: true/false, entityPk?, attributes }`
+
+### Enrichment Jobs
+
+* **POST `/api/enrich/run`** → enqueue enrichment over a scope
+
+  * Body: `{ since?: ISO, until?: ISO, entityId?: string, reprocess?: boolean }`
+  * Action: load **EntityRecord** cache (if needed), apply **LinkRules**, write **EventEnriched**, compute `costPerEvent` (see below)
+* **POST `/api/enrich/test`** → dry‑run on a sample event
+
+### Events & Monitoring
+
 * **GET `/api/events`**
 
-  * Query: `q`, `page`, `pageSize`, `onlyEnriched`
-  * Response: paginated events (join with `EventEnriched` when requested)
+  * Query: `q?, page?, pageSize?, onlyEnriched?`
+  * Response: paginated events (join with **EventEnriched** if requested)
+* **GET `/api/stream/sse`**
 
-## Matching & enrichment logic (lib/match.ts, lib/cost.ts)
+  * SSE channel emitting: health pings, ingest counts, sync/enrich job status, `LogEntry` stream
 
-* **Join order:** Sort `JoinRule` by `priority`. For each rule, extract `fieldPath` (JSONPath‑like) from the event, compare against `CampaignKey.key` via `exact` or `regex`. First match wins.
-* **Attributes merge:** When matched, merge `CampaignKey.metadata` (+ source/medium/name) into `attributes`.
-* **Cost per event:**
+### Destinations (outbound send of enriched events)
 
-  * Compute **per campaign/day**: `SpendEntry.cost / count(AttributedEvents)` for the same campaign and date window.
-  * Window default: event local day; configurable in request.
-  * If `count=0`, set `costPerEvent=null` and record a warning in `JobRun.message`.
-* **Write‑back:** Insert/Upsert into `EventEnriched` with `rawId`, `campaignId`, `joinKey`, `attributes`, `costPerEvent`.
+* **GET `/api/destinations`**, **POST `/api/destinations`**
+* **GET/PUT/DELETE `/api/destinations/[id]`**
+* **POST `/api/outbound/dispatch`**
+
+  * Body: `{ destinationId, rawIds?: string[], filter?: { since?, until?, onlyEnriched? } }`
+  * Action: builds payloads (raw + enrichment attributes), sends via configured HTTP method; records **Delivery** rows and logs
+
+---
+
+## Linking & enrichment logic (`lib/link.ts`, `lib/cost.ts`)
+
+**Linking (Linked Events style)**
+
+* Sort **LinkRule** by `priority`
+* For each rule: extract **event value** at `eventPath` (JSONPath)
+* Query **EntityRecord** for rows where `data[entityField]` matches (exact/regex). **First match wins**
+* When matched: build an **attributes** object by copying `selections` from the Entity row into a namespaced structure (e.g., `properties.enrichment.campaign.*`); set `joinKey` and `entityId` on **EventEnriched**
+
+**Cost per event**
+
+* Compute by day & campaign: `SpendEntry.cost / count(AttributedEvents)` in the same date window
+* Default window: local event day (configurable per request)
+* If count = 0, write `costPerEvent = null` and append a warning to **JobRun.message**
+
+**Write‑back**
+
+* Upsert **EventEnriched** `{ rawId, entityId, joinKey, attributes, costPerEvent }`
+
+---
 
 ## Admin GUI (App Router pages)
 
-* **/ (Dashboard):** health, latest events, pending jobs, CTA to upload CSV or run enrichment.
-* **/uploads:** CSV upload → preview → mapping picker → import summary.
-* **/mappings:** CRUD for `JoinRule` with drag‑to‑reorder (priority) + test panel (paste an event JSON).
-* **/enrich:** Run jobs, view history (`JobRun` list), drill into logs/messages.
-* **/events:** Table with toggle Raw/Enriched; filters by eventName, campaignId, date.
+* **/** (Dashboard): health, live logs (SSE), latest events, pending jobs, CTA to Upload CSV / Sync Sources / Run Enrichment
+* **/uploads**: CSV upload → preview → mapping picker → import summary (creates/updates **Entity** + **EntityRecord**)
+* **/entities**: List CRUD of Entities, primaryKey, enable/disable `enrichmentEnabled`, view row counts
+* **/sources**: Manage Sources (API/CSV). Configure `config` JSON with templated query/header fields, reference secrets by **secretRef** names; Test + Sync Now
+* **/links**: Drag‑to‑reorder **LinkRule** priority; editor for eventPath/entityField/selections; right‑side **Test** panel (paste event JSON)
+* **/enrich**: Run jobs, view **JobRun** history; drill into logs/messages
+* **/destinations**: Configure outbound destination(s); test send
+* **/events**: Table with toggle Raw/Enriched; filters by `eventName`, `entityId`, `date`; expandable row to show enrichment attributes
+
+---
 
 ## Security & quality gates
 
-* Verify Segment signatures if secret provided; otherwise clearly warn in README.
-* Strict **zod** validation on every POST.
-* Central error handler → JSON problem details; never crash on bad input.
-* Add basic rate limiting on ingest route to avoid accidental loops.
-* A11y (labels, focus states, semantic HTML); responsive layout.
+* Verify Segment signatures if secret provided; otherwise warn in README
+* Strict **zod** validation on every POST
+* Generic rate limiting on ingest routes to avoid loops
+* **Secrets never stored in DB**: store only **secret *reference names***; read actual tokens from Replit Secrets at runtime
+* A11y: labels, focus states; responsive layout
+
+---
 
 ## README (Agent must generate)
 
 * **Setup:** `npm i` → `npm run prisma:generate` → `npm run prisma:migrate`
 * **Run:** `npm run dev` (dev), `npm run build && npm run start` (prod)
-* **Segment wiring:** Create a **Webhook Destination** (or Function) pointing at `/api/ingest/segment`; set optional signing secret.
-* **CSV import:** Go to `/uploads`, preview & confirm. Supported types: `campaign_keys`, `spend_entries`.
-* **Enrichment:** Trigger at `/enrich` or via `POST /api/enrich/run`.
-* **Locked Versions:** List the exact dependency versions resolved on first install.
+* **Segment wiring:** create a Webhook Destination (or Function) → `/api/ingest/segment`; set optional signing secret
+* **CSV import:** go to `/uploads`, preview, confirm; creates/updates **Entity** + **EntityRecord** rows
+* **API source import:** create a **Source** (API) in `/sources`, set `config`, click **Sync Now**
+* **Linking:** define **LinkRules** in `/links` (JSONPath + entity field); test with sample event
+* **Enrichment:** run at `/enrich` or `POST /api/enrich/run`
+* **Outbound send:** configure at `/destinations`; trigger `/api/outbound/dispatch`
+* **Locked Versions:** list resolved dependency versions
+
+---
 
 ## Verification checklist (must pass before completion)
 
-* App runs via **Run** button; binds to `$PORT`.
-* `/api/health` → `{ "status": "ok" }`; `/` renders dashboard.
-* Prisma migrations applied; SQLite file `dev.db` created.
-* CSV upload preview works; importing creates `CampaignKey`/`SpendEntry` rows.
-* Enrichment job populates `EventEnriched` and displays counts.
-* `lint` & `typecheck` clean; tests pass (placeholder OK initially).
+* App runs via **Run**; binds to `$PORT`
+* `/api/health` → `{ "status": "ok" }`; `/` renders dashboard
+* Prisma migrations applied; SQLite file `dev.db` created
+* CSV upload preview/import works; **Entity** + **EntityRecord** rows created
+* Create an **API Source**, run **Sync**, rows appear under the target **Entity**
+* Define **LinkRules**; **/links/test** returns matched attributes
+* Enrichment job populates **EventEnriched** and displays counts
+* **/events** shows Raw/Enriched toggle and filters
+* Configure a **Destination**; **/outbound/dispatch** sends payloads and records **Delivery**
+* Lint & typecheck clean; tests pass (placeholder OK)
+
+---
 
 ## Troubleshooting rules
 
-* Dependency conflict → downgrade to last compatible version; record in README.
-* If `$PORT` missing, default to 3000 but still honor `$PORT` when present.
-* For huge CSVs, implement chunked parsing and stream to DB; otherwise cap size via `CSV_MAX_MB`.
+* Dependency conflict → downgrade to last compatible; record in README
+* If `$PORT` missing, default to `3000` but honor when present
+* For large CSVs, stream parse and chunk inserts; enforce `CSV_MAX_MB`
+* If API Source uses pagination, support cursor/next‑page per `config.paging`
 
-## Later roadmap (aligns with your Agent plan)
+---
 
-### 1) PostgreSQL migration for production scaling
+## Later roadmap (aligns with Linked Events & Data Graph)
 
-* **When:** After initial SQLite prototype stabilizes.
-* **Steps:**
+1. **PostgreSQL migration** for production
 
-  1. Provision a Postgres instance; put URL in `POSTGRES_URL` secret.
-  2. Update Prisma `datasource db` to point at `env("POSTGRES_URL")` and run `prisma migrate diff` → `migrate deploy`.
-  3. Ensure `Decimal` fields specify precision/scale (e.g., `@db.Decimal(12,4)`) for `SpendEntry.cost` and `EventEnriched.costPerEvent`.
-  4. Swap `DATABASE_URL` usage in Replit Secrets during deploy; keep SQLite for local dev.
-* **Acceptance:** App boots on Postgres; migrations run clean; dashboard + enrichment operate unchanged.
+   * Add precision/scale for Decimal columns (e.g., `@db.Decimal(12,4)`) where needed
+2. **Advanced scheduling for Entity sync**
 
-### 2) Real‑time processing with WebSocket updates
+   * UI to set per‑Entity schedule (15m‑1d) and **Manual Sync** (useful for testing)
+3. **Real‑time via WebSocket**
 
-* **Initial (now):** Use **SSE** at `GET /api/stream/sse` to push ingest/enrichment progress and job status.
-* **Later:** Add `app/api/ws/route.ts` using `ws` and a small in‑process pub/sub (backed by DB `JobRun` polling). Keep SSE as a fallback.
-* **Acceptance:** Dashboard receives live updates for new events and job progress without reload.
+   * Add `/api/ws` using `ws`; keep SSE as fallback
+4. **Advanced attribution models** (first/last/position/decay)
 
-### 3) Advanced attribution models (multi‑touch, decay)
+   * Add `AttributionModel`, `AttributionRun`, `Touchpoint`, `AttributionResult`
+5. **Profiles/Identity overlay** (optional)
 
-* **Schema additions (later):** `AttributionModel`, `AttributionRun`, `Touchpoint`, `AttributionResult`.
-* **Logic:** Support first‑touch, last‑touch, position‑based (40/20/40), time‑decay; compute per model and persist results with `modelId`.
-* **GUI:** Model selector on `/enrich` and results overlay in `/events`.
-* **Acceptance:** For a chosen model, job produces results; UI can toggle between models per event.
+   * If needed, overlay identity graph (userId/anonymousId/sessionId) for cross‑session linking
+6. **Role‑based access & audit**
 
-### 4) External API integrations (Facebook Ads, Google Ads)
-
-* **Adapters:** Implement `lib/adapters/facebook.ts` and `lib/adapters/google_ads.ts` to fetch daily spend → upsert into `SpendEntry`.
-* **Config:** Store tokens/IDs in Replit Secrets (see env vars above).
-* **Scheduling:** Add a simple `/api/import/spend?source=facebook|google` route callable from the UI; later, a cron.
-* **Acceptance:** After running an import, new spend rows appear and affect cost per event on re‑enrichment.
+   * Simple roles for admin/operator; full audit on **LogEntry** + mutations
 
 ---
 
 ## Copy‑paste starter prompt (use in Agent chat)
 
-```
-Use the spec in **replit.md** to build **Attribution Workbench**.
-Before coding, print a plan and the exact file tree; wait for my "Approve plan & start".
-Create Template‑based app (Next.js), lock exact dependency versions, and generate README with run/test/troubleshooting.
-Create Prisma schema/migrations, all API routes, and admin pages as defined. Implement zod validation and error handling.
-Add checkpoints after Scaffold, Health, DB, Ingest, Uploads, Enrichment, and UI.
-If any step fails, rollback and fix before continuing.
-Also include the Later roadmap sections as TODO stubs (files/folders/env), but only implement the SSE stream now.
-Finish with the verification checklist in replit.md.
-```
+> **Use the spec in `replit.md` to build *Attribution Workbench — Linked Events MVP*.**
+> Print a plan and exact file tree; wait for my **“Approve plan & start.”**
+> Create a Next.js app, lock exact dependency versions, and generate README (run/test/troubleshooting).
+> Implement Prisma schema/migrations, all API routes, and admin pages as defined. Add zod validation and centralized error handling.
+> Add checkpoints after Scaffold, Health, DB, Ingest, Uploads, Entities/Sources, Linking, Enrichment, Outbound, and UI.
+> If any step fails, rollback and fix before continuing.
+> Include the Later roadmap sections as TODO stubs, but implement **SSE** now.
+> Finish with the **Verification checklist** above.
