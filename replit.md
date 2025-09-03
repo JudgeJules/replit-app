@@ -1,175 +1,276 @@
-# replit.md — Web App Build Spec & Agent Instructions (single‑file template)
+# replit.md — Attribution Workbench (Replit Agent build spec, single file)
 
-> **How to use:**
->
-> 1. Fill in the `<placeholders>` below. 2) Save this file at the repo root as **`replit.md`**. 3) Open the Replit **Agent** and say: *“Use the spec in replit.md to build the app.”* (Optional: also paste the starter prompt at the end.)
+> **Purpose:** Build a full‑stack web app on **Replit** to ingest raw events from **Segment**, process/enrich them in (near) real time with campaign data (uploaded via CSV or pulled via API), compute **cost per interaction/acquisition**, and write that enrichment back onto the stored events. This file is the single source of truth for the Replit **Agent**. Save as `replit.md` at repo root.
 
 ---
 
 ## Project Overview
 
-* **Project name:** `<your-app-name>`
-* **One‑sentence goal:** `<what the app does for whom, outcome>`
-* **Agent mode:** `<Default Agent | General Agent>`
-* **Theme (optional):** `<ThemeName>` (make theme switchable in the UI)
+* **Project name:** `Attribution Workbench`
+* **One‑sentence goal:** "Ingest Segment events → join with campaign & spend data → compute costs → expose a GUI for uploads, mappings, and enrichment runs."
+* **Agent mode:** `Default Agent` (use **General Agent** only if needed; if used, explicitly configure `.replit` run commands and verify health.)
+* **Theme (optional):** `Slate` (make theme switchable in the UI)
 
-## Tech Stack (pin exact versions)
+## Architecture (simple, Replit‑friendly)
 
-* **Frontend:** `<Next.js@^14 | React+Vite@^5 | SvelteKit@…>`
-* **Backend:** `<FastAPI@^0.115 | Express@^4>`
-* **Database:** `SQLite in dev; Postgres optional`
-* **ORM/Query:** `<SQLAlchemy@^2 | Prisma@^5 | Drizzle@…>`
-* **Auth:** `<None | cookie sessions | JWT>`
-* **Styling/UI:** `<Tailwind@^3 | shadcn/ui>`
-* **Quality:** `<ESLint+Prettier+TypeScript | Ruff+mypy | Vitest/Jest | Pytest>`
+* **Single runtime:** **Node 20** using **Next.js 14 (App Router)** for both UI and API routes → fewer moving parts on Replit.
+* **Database:** **SQLite** in dev (file `dev.db`); can swap to Postgres later. Migrations via **Prisma**.
+* **Validation:** **zod** for request/response schemas.
+* **Styling/UI:** **Tailwind** + **shadcn/ui** for fast, consistent admin GUI.
+* **Ingestion path:** Segment → **Webhook destination** (or Segment Function) → `POST /api/ingest/segment`.
+* **Processing:** Sync write of raw events; **queued/enqueued enrichment** via API‑triggered job; on upload, offer immediate re‑enrichment of the affected scope.
 
-> **Rule:** Do **not** use `latest`. Pin all deps in `package.json` / `requirements.txt` / `pyproject.toml`.
+> We choose Next.js to minimize multi‑process complexity on Replit. Everything runs under one `npm run dev/start` with a single port.
 
-## Replit Configuration Requirements
+## Tech Stack (pin; Agent must lock exact versions in package.json)
 
-* **Runtime:** `Node 20` **or** `Python 3.12`.
-* **Bind & Port:** Listen on `0.0.0.0` and honor `$PORT`. Fallbacks: `3000` (Node), `8000` (Python).
-* **Run config:** Create **`.replit`** with correct run commands (dev & prod). Verify the **Run** button starts the app.
-* **Secrets:** Load from **Replit Secrets** only. Provide **`.env.example`** with variable names and sample values (no real secrets).
-* **README:** Include exact run/test/lint/typecheck commands and troubleshooting tips.
+* `next@^14`, `react@^18`, `react-dom@^18`
+* `typescript@^5`, `ts-node@^10`
+* `prisma@^5`, `@prisma/client@^5`, `sqlite3@^5`
+* `zod@^3`, `date-fns@^3`
+* `tailwindcss@^3`, `postcss@^8`, `autoprefixer@^10`, `@radix-ui/react-*`, `class-variance-authority`
+* (optional) `csv-parse@^5` for robust CSV parsing
+* **Rule:** No `latest`. Resolve the **exact** versions on install, write them to `package.json`, and record them in `README` under **Locked Versions**.
 
-### Example `.replit` (choose one stack and adjust)
+## Replit configuration
+
+* **Bind & Port:** Always listen on `0.0.0.0` and honor `$PORT`; fallback `3000`.
+* **Secrets:** Use **Replit Secrets** only. Provide `.env.example` (no real values).
+* **Run:** One command (dev & prod) via `.replit`.
+* **Checkpoints:** After each milestone (Scaffold → Health → DB → Ingest → Uploads → Enrichment → UI), create a **named checkpoint**. If anything breaks, **rollback** and fix, then continue.
+
+### `.replit` (required)
 
 ```ini
-# Node (monorepo: client + server)
 entrypoint = "README.md"
-run = "npm run start"
+run = "npm run dev"
 [env]
 PORT = "3000"
 ```
 
-```ini
-# Python (FastAPI)
-entrypoint = "README.md"
-run = "uvicorn server.app:app --host 0.0.0.0 --port ${PORT:-8000}"
+### NPM scripts (required)
+
+```json
+{
+  "scripts": {
+    "dev": "next dev -p ${PORT:-3000}",
+    "build": "next build",
+    "start": "next start -p ${PORT:-3000}",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev --name init",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "node -e \"console.log('add tests'); process.exit(0)\""
+  }
+}
 ```
 
-## Required File/Folder Structure (scaffold exactly)
+## Required file/folder structure (scaffold exactly)
 
 ```
 / (root)
-  replit.md             # ← this file
-  .replit               # run commands for Replit
-  README.md             # commands + troubleshooting
-  .env.example          # placeholder env vars only
-  /client               # or /app if using Next.js
-    index.html          # (Vite only)
-    src/
-      main.tsx|tsx
-      App.tsx
-      components/
-      pages/
-  /server
-    app.(py|ts|js)
-    routes/
-    models/
-    db.(ts|py)
-    tests/
-  package.json          # mono or split (client/server)
-  requirements.txt|pyproject.toml (if Python)
+  replit.md
+  .replit
+  README.md
+  .env.example
+  prisma/
+    schema.prisma
+  app/
+    layout.tsx
+    page.tsx                 # dashboard: ingestion health, latest events, run status
+    api/
+      health/route.ts        # GET { status: "ok" }
+      ingest/segment/route.ts# POST Segment webhook
+      uploads/csv/route.ts   # POST CSV upload (multipart)
+      mappings/route.ts      # POST/PUT join rules & column mappings
+      enrich/run/route.ts    # POST trigger enrichment job
+      enrich/test/route.ts   # POST dry‑run enrichment on a sample event
+      events/route.ts        # GET paginated events (raw or enriched)
+    (admin)/uploads/page.tsx # CSV upload GUI + mapping wizard
+    (admin)/mappings/page.tsx# Define join rules & priorities
+    (admin)/enrich/page.tsx  # Run jobs; view job history
+  lib/
+    db.ts                    # Prisma client
+    csv.ts                   # CSV parsing helpers
+    match.ts                 # join/matching logic
+    cost.ts                  # cost per event/CPA calculations
+    validate.ts              # zod schemas
+  styles/
+    globals.css
 ```
 
-## Features & Acceptance Criteria
+## Environment variables (.env.example)
 
-1. **Core features:**
+```
+DATABASE_URL="file:./dev.db"
+SEGMENT_SIGNING_SECRET="<optional: for webhook signature verification>"
+CSV_MAX_MB="25"
+```
 
-   * `<feature 1>`
-   * `<feature 2>`
-2. **Pages & routes (frontend):**
+## Data model (Prisma)
 
-   * `/` – `<summary>`
-   * `/account` – `<summary>`
-3. **API endpoints (backend):**
+```prisma
+// prisma/schema.prisma
+ datasource db { provider = "sqlite"; url = env("DATABASE_URL") }
+ generator client { provider = "prisma-client-js" }
 
-   * `GET /api/health` → `{ "status": "ok" }`
-   * `<METHOD> <ROUTE>` → `<request/response schema>`
-4. **Data models:** `<ModelName(id, fields…)>`
-5. **Validation:** `<zod | pydantic>` → on invalid input return **400** with errors.
+ model EventRaw {
+   id           String   @id @default(cuid())
+   receivedAt   DateTime @default(now())
+   eventName    String
+   userId       String?  // Segment userId
+   anonymousId  String?  // Segment anonymousId
+   source       String   // e.g., 'segment'
+   ts           DateTime // original event time
+   properties   Json
+   context      Json
+   enriched     EventEnriched?
+   idx          Int?     @unique // optional: ingestion order
+ }
 
-## Developer Scripts (quality gates)
+ model EventEnriched {
+   id           String   @id @default(cuid())
+   rawId        String   @unique
+   raw          EventRaw @relation(fields: [rawId], references: [id])
+   campaignId   String?
+   joinKey      String?  // key used to match (e.g., utm_campaign)
+   costPerEvent Decimal? // computed attribution cost per event
+   attributes   Json     // merged fields from campaign/spend
+   enrichedAt   DateTime @default(now())
+ }
 
-Add project scripts and keep them green:
+ model CampaignKey {
+   id         String   @id @default(cuid())
+   key        String   @unique // e.g., utm_campaign or custom code
+   source     String?  // meta: platform/source
+   medium     String?  // meta: medium
+   name       String?  // human label
+   metadata   Json?
+   createdAt  DateTime @default(now())
+ }
 
-* `dev` – run app locally (or client+server concurrently)
-* `build` – production build
-* `start` – production start, binding to `$PORT`
-* `test` – run tests; fail on any error
-* `lint` – lint check and fix
-* `typecheck` – TypeScript/mypy strict mode
+ model SpendEntry {
+   id         String   @id @default(cuid())
+   campaignId String
+   date       DateTime
+   cost       Decimal   // total spend for the day/campaign
+   clicks     Int?
+   impressions Int?
+   metadata   Json?
+   @@index([campaignId, date])
+ }
 
-## Accessibility & Performance Baselines
+ model JoinRule {
+   id         String   @id @default(cuid())
+   priority   Int      // lower = evaluated earlier
+   fieldPath  String   // JSONPath-like, e.g., $.properties.utm_campaign
+   matchType  String   // 'exact' | 'regex'
+   target     String   // 'CampaignKey.key'
+   enabled    Boolean  @default(true)
+   createdAt  DateTime @default(now())
+ }
 
-* WCAG AA basics: labeled inputs, focus states, semantic HTML.
-* Code‑split heavy routes; show loading and error UI.
-* Centralized error handling; never crash on bad input.
+ model JobRun {
+   id         String   @id @default(cuid())
+   kind       String   // 'enrich' | 'recompute-costs'
+   params     Json
+   status     String   // 'queued' | 'running' | 'done' | 'error'
+   startedAt  DateTime? 
+   finishedAt DateTime?
+   message    String?
+   createdAt  DateTime @default(now())
+ }
+```
 
-## Agent Operating Rules (follow strictly)
+## API contracts (zod‑described)
 
-1. **Plan first:** Print a clear high‑level plan and the exact file tree. **Pause for approval** with a prompt like “Approve plan & start”.
-2. **Checkpoints:** After each milestone, create a **named checkpoint** (Scaffold, HealthCheck, Models, UI‑MVP, Tests, Polish). Show the cost each time.
-3. **Rollback:** If run breaks or tests fail, **rollback to the previous checkpoint** and attempt a fix before continuing.
-4. **Dynamic intelligence:** When complexity is high, enable **Extended Thinking** (architecture) and **High Power** (difficult integrations).
-5. **General Agent (if selected):** Explicitly configure `.replit` run/deploy commands and verify with the health check.
+* **GET `/api/health` →** `{ status: "ok" }`
+* **POST `/api/ingest/segment`**
 
-## Verification Checklist (must be checked before completion)
+  * Accepts **Segment** webhook payload (Batch or Single). Validate essential fields.
+  * If `SEGMENT_SIGNING_SECRET` is set, verify signature header.
+  * Store into `EventRaw` and return `{ accepted: <n> }`.
+* **POST `/api/uploads/csv`** (multipart)
 
-* Run button works; app binds to `$PORT`.
-* `/` renders the UI; `GET /api/health` returns `{ "status": "ok" }`.
-* All tests pass in Replit.
-* `lint` & `typecheck` clean (no warnings/errors).
-* Secrets used only via Replit Secrets; `.env.example` documented.
-* README includes exact commands and common fixes.
+  * Body: file + `type` (`campaign_keys` | `spend_entries`) + optional mapping hints
+  * Response: preview (first N rows), inferred columns, next actions: **Confirm import**.
+* **POST `/api/mappings`**
 
-## Troubleshooting Rules
+  * Define/overwrite **JoinRule\[]** and column mappings for CSV types.
+* **POST `/api/enrich/run`**
 
-* On dependency conflicts, **downgrade** to the last known compatible version and note it in the README.
-* If `$PORT` is undefined, use fallback but still honor `$PORT` when present.
-* Avoid experimental flags/features that require non‑standard runtime options.
+  * Body: scope `{ since?: ISO, until?: ISO, reprocess?: boolean }`
+  * Action: enqueue **JobRun** to enrich all matching `EventRaw` → `EventEnriched` using active rules & current cost table.
+* **POST `/api/enrich/test`**
+
+  * Body: `{ sampleEvent: EventRaw, rules?: JoinRule[] }`
+  * Response: `{ matchedCampaignId?, joinKey?, attributes, costPerEvent? }`
+* **GET `/api/events`**
+
+  * Query: `q`, `page`, `pageSize`, `onlyEnriched`
+  * Response: paginated events (join with `EventEnriched` when requested)
+
+## Matching & enrichment logic (lib/match.ts, lib/cost.ts)
+
+* **Join order:** Sort `JoinRule` by `priority`. For each rule, extract `fieldPath` (JSONPath‑like) from the event, compare against `CampaignKey.key` via `exact` or `regex`. First match wins.
+* **Attributes merge:** When matched, merge `CampaignKey.metadata` (+ source/medium/name) into `attributes`.
+* **Cost per event:**
+
+  * Compute **per campaign/day**: `SpendEntry.cost / count(AttributedEvents)` for the same campaign and date window.
+  * Window default: event local day; configurable in request.
+  * If `count=0`, set `costPerEvent=null` and record a warning in `JobRun.message`.
+* **Write‑back:** Insert/Upsert into `EventEnriched` with `rawId`, `campaignId`, `joinKey`, `attributes`, `costPerEvent`.
+
+## Admin GUI (App Router pages)
+
+* **/ (Dashboard):** health, latest events, pending jobs, CTA to upload CSV or run enrichment.
+* **/uploads:** CSV upload → preview → mapping picker → import summary.
+* **/mappings:** CRUD for `JoinRule` with drag‑to‑reorder (priority) + test panel (paste an event JSON).
+* **/enrich:** Run jobs, view history (`JobRun` list), drill into logs/messages.
+* **/events:** Table with toggle Raw/Enriched; filters by eventName, campaignId, date.
+
+## Security & quality gates
+
+* Verify Segment signatures if secret provided; otherwise clearly warn in README.
+* Strict **zod** validation on every POST.
+* Central error handler → JSON problem details; never crash on bad input.
+* Add basic rate limiting on ingest route to avoid accidental loops.
+* A11y (labels, focus states, semantic HTML); responsive layout.
+
+## README (Agent must generate)
+
+* **Setup:** `npm i` → `npm run prisma:generate` → `npm run prisma:migrate`
+* **Run:** `npm run dev` (dev), `npm run build && npm run start` (prod)
+* **Segment wiring:** Create a **Webhook Destination** (or Function) pointing at `/api/ingest/segment`; set optional signing secret.
+* **CSV import:** Go to `/uploads`, preview & confirm. Supported types: `campaign_keys`, `spend_entries`.
+* **Enrichment:** Trigger at `/enrich` or via `POST /api/enrich/run`.
+* **Locked Versions:** List the exact dependency versions resolved on first install.
+
+## Verification checklist (must pass before completion)
+
+* App runs via **Run** button; binds to `$PORT`.
+* `/api/health` → `{ "status": "ok" }`; `/` renders dashboard.
+* Prisma migrations applied; SQLite file `dev.db` created.
+* CSV upload preview works; importing creates `CampaignKey`/`SpendEntry` rows.
+* Enrichment job populates `EventEnriched` and displays counts.
+* `lint` & `typecheck` clean; tests pass (placeholder OK initially).
+
+## Troubleshooting rules
+
+* Dependency conflict → downgrade to last compatible version; record in README.
+* If `$PORT` missing, default to 3000 but still honor `$PORT` when present.
+* For huge CSVs, implement chunked parsing and stream to DB; otherwise cap size via `CSV_MAX_MB`.
 
 ---
 
-## Copy‑Paste Starter Prompt (for the Agent chat)
-
-> Paste the block below into the Agent chat (optional but recommended):
+## Copy‑paste starter prompt (use in Agent chat)
 
 ```
-Build **`<your-app-name>`**, a `<one‑sentence goal>`. **Use `<Default Agent | General Agent>`**.
-Before coding, print a clear plan and the exact file tree, then wait for my “Approve plan & start”.
-
-**Stack (pin versions):** <frontend>, <backend>, <DB+ORM>, <auth>, <styling>, <tests>, <lint/type>.
-**Replit setup:** Create `.replit` with run commands; bind `0.0.0.0` and `$PORT` (fallback 3000 Node / 8000 Python). Use Replit Secrets; add `.env.example`. **Theme:** <ThemeName> and make it switchable.
-
-**Scaffold** exactly this tree:
-/ .replit, README.md, .env.example, replit.md
-/client (or /app if Next.js) …
-/server app.(py|ts|js), routes/, models/, db.(ts|py), tests/
-
-**Endpoints:** `GET /api/health` → `{ "status": "ok" }`.
-**Validation:** <zod | pydantic> → 400 on invalid.
-
-**Quality gates:** scripts `dev/build/start/test/lint/typecheck`; smoke test after build; idempotent seed; centralized error handler; a11y basics.
-
-**Checkpoints & cost:** After each major step, create a named checkpoint and show cost; if tests fail, **rollback** and fix before continuing.
-**Dynamic intelligence:** If architecture/integrations are complex, use Extended Thinking and High Power.
-
-Finish with a **verification checklist** confirming build/run, tests, lint/type, secrets, and README troubleshooting.
+Use the spec in **replit.md** to build **Attribution Workbench**.
+Before coding, print a plan and the exact file tree; wait for my "Approve plan & start".
+Create .replit, lock exact dependency versions, and generate README with run/test/troubleshooting.
+Create Prisma schema/migrations, all API routes, and admin pages as defined. Implement zod validation and error handling.
+Add checkpoints after Scaffold, Health, DB, Ingest, Uploads, Enrichment, and UI.
+If any step fails, rollback and fix before continuing.
+Finish with the verification checklist in replit.md.
 ```
-
----
-
-## Mini Example (filled)
-
-* **Frontend:** React + Vite@^5, TypeScript, Tailwind@^3
-* **Backend:** FastAPI@^0.115, pydantic@^2, uvicorn@^0.30
-* **DB/ORM:** SQLite + SQLAlchemy@^2
-* **Features:** “Projects” CRUD with validation and `/api/health` endpoint.
-* **Run:**
-
-  * Server: `uvicorn server.app:app --host 0.0.0.0 --port ${PORT:-8000}`
-  * Client (if separate): `vite --port ${PORT:-5173}` or proxy from Vite → FastAPI
-  * Monorepo scripts: `npm run dev` uses `concurrently` to run both
